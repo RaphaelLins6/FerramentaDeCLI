@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Runtime.Versioning;
 
 namespace ToolManutencao.Services
 {
@@ -40,6 +41,28 @@ namespace ToolManutencao.Services
             _runner.Registrar($"{(falha == null ? "OK    " : "FALHA ")}  Porta {host}:{porta}{(falha == null ? " aberta" : $": {falha}")}");
             return falha;
         }
+
+        /// <summary>Endereços guardados no cache DNS do Windows. O log recebe só a quantidade, para não expor o que o cliente acessou.</summary>
+        [SupportedOSPlatform("windows")]
+        public List<(string Endereco, TimeSpan Expira)> LerCacheDns()
+        {
+            var registros = Wmi.Consultar("SELECT Entry, TimeToLive FROM MSFT_DNSClientCache", @"root\StandardCimv2")
+                .Select(o => (o["Entry"]?.ToString() ?? "", Convert.ToInt64(o["TimeToLive"] ?? 0)));
+            var enderecos = AgruparCacheDns(registros);
+            _runner.Registrar($"OK      Cache DNS consultado: {enderecos.Count} endereço(s)");
+            return enderecos;
+        }
+
+        // O cache tem uma linha por resposta (IPv4, IPv6, apelidos); aqui cada endereço aparece uma vez
+        public static List<(string Endereco, TimeSpan Expira)> AgruparCacheDns(IEnumerable<(string Nome, long Segundos)> registros) =>
+            registros
+                .Select(r => (Nome: r.Nome.Trim().TrimEnd('.').ToLowerInvariant(), r.Segundos))
+                // Consultas reversas (IP para nome) não são endereços pesquisados
+                .Where(r => r.Nome.Length > 0 && !r.Nome.EndsWith(".arpa", StringComparison.Ordinal))
+                .GroupBy(r => r.Nome)
+                .OrderBy(g => g.Key, StringComparer.Ordinal)
+                .Select(g => (g.Key, TimeSpan.FromSeconds(g.Max(r => r.Segundos))))
+                .ToList();
 
         public ResultadoProcesso RenovarIp()
         {

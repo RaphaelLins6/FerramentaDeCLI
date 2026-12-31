@@ -30,6 +30,7 @@ namespace ToolManutencao.Commands.Cli
 
                 c.AddCommand<DiagnosticoCli>("diagnostico").WithDescription("Verifica o computador sem alterar nada").WithExample("diagnostico", "--relatorio", "--cliente", "Maria");
                 c.AddCommand<HardwareCli>("hardware").WithDescription("Mostra as informações do hardware");
+                c.AddCommand<CacheDnsCli>("cache-dns").WithDescription("Mostra os endereços guardados no cache DNS");
                 c.AddCommand<PerfisCli>("perfis").WithDescription("Lista os perfis de instalação");
                 c.AddCommand<InstalarCli>("instalar").WithDescription("Instala os programas de um perfil").WithExample("instalar", "--perfil", "escritorio");
                 c.AddCommand<AtualizarCli>("atualizar").WithDescription("Atualiza todos os programas pelo winget");

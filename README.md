@@ -12,7 +12,7 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 * **Relatório em HTML:** Resumo com cliente, técnico, problemas encontrados e recomendações, salvo em `Documentos\Relatorios de TI` e pronto para imprimir.
 * **Hardware:** SO, CPU, RAM, discos e GPU, com setores realocados, temperatura e horas de uso dos discos.
 * **Programas:** Instalação silenciosa por perfil ou por escolha, e atualização de tudo pelo Winget.
-* **Rede:** Ping, rota, roteador, portas, DNS, renovação de IP e redefinição da rede.
+* **Rede:** Ping, rota, roteador, portas, DNS, endereços guardados no cache DNS, renovação de IP e redefinição da rede.
 * **Manutenção:** Limpeza com prévia, reparo com DISM e SFC, ponto de restauração, plano de energia e status da licença.
 * **Impressoras:** Lista, limpeza da fila e reinício do serviço de impressão.
 * **Backup:** Arquivos do usuário, drivers e redes Wi-Fi, com restauração de drivers e redes.
@@ -27,6 +27,7 @@ Sem argumentos, a ferramenta abre o menu. Com argumentos, executa e sai, o que s
 |---|---|
 | `diagnostico --relatorio --cliente "Maria"` | Diagnóstico com relatório (`--saida` escolhe a pasta) |
 | `hardware` | Informações do hardware |
+| `cache-dns` | Mostra os endereços guardados no cache DNS |
 | `perfis` | Lista os perfis de instalação |
 | `instalar --perfil escritorio` | Instala os programas do perfil |
 | `atualizar` | Atualiza todos os programas, sem perguntar |
