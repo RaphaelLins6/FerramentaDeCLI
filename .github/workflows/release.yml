@@ -1,0 +1,33 @@
+# Gera o executável e publica no GitHub Releases ao enviar uma tag, por exemplo: v1.0.0
+name: Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+
+permissions:
+  contents: write
+
+jobs:
+  publicar:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Gerar o executável
+        shell: pwsh
+        run: |
+          $versao = $env:GITHUB_REF_NAME.TrimStart('v')
+          dotnet publish src/FerramentaDeManutencao.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:DebugType=none "-p:Version=$versao" -o publicado
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Compress-Archive -Path publicado/* -DestinationPath FerramentaDeManutencao-win-x64.zip
+
+      - name: Publicar no Releases
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create $env:GITHUB_REF_NAME FerramentaDeManutencao-win-x64.zip --generate-notes

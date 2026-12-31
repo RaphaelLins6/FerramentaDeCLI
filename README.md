@@ -8,14 +8,36 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 ---
 
 ## ✨ Funcionalidades Principais
-* **Verificação de Hardware:** Monitoramento de SO, CPU, RAM e Disco.
-* **Instalação Automatizada:** Menu de seleção múltipla para instalação silenciosa de navegadores, runtimes, compressores e ferramentas de acesso remoto.
 * **Diagnóstico Completo:** Verifica discos, memória, estabilidade, segurança, sistema, rede e bateria em um clique, sem alterar nada.
 * **Relatório em HTML:** Resumo com cliente, técnico, problemas encontrados e recomendações, salvo em `Documentos\Relatorios de TI` e pronto para imprimir.
-* **Ferramentas de Rede:** Comandos para identificar problemas na rede.
-* **Otimizações de Sistema:** Automação de comandos de CMD.
+* **Hardware:** SO, CPU, RAM, discos e GPU, com setores realocados, temperatura e horas de uso dos discos.
+* **Programas:** Instalação silenciosa por perfil ou por escolha, e atualização de tudo pelo Winget.
+* **Rede:** Ping, rota, roteador, portas, DNS, renovação de IP e redefinição da rede.
+* **Manutenção:** Limpeza com prévia, reparo com DISM e SFC, ponto de restauração, plano de energia e status da licença.
+* **Impressoras:** Lista, limpeza da fila e reinício do serviço de impressão.
+* **Backup:** Arquivos do usuário, drivers e redes Wi-Fi, com restauração de drivers e redes.
 * **Registro em Log:** Cada comando executado fica em `C:\ProgramData\FerramentaDeManutencao\Logs`, com resultado e código de saída.
-* **Interface Moderna:** Relatório rápido sobre a integridade do sistema.
+
+---
+
+## ⌨️ Uso por Comando
+Sem argumentos, a ferramenta abre o menu. Com argumentos, executa e sai, o que serve para scripts e tarefas agendadas. Use um terminal **aberto como administrador**; em um terminal comum, o Windows abre outra janela, que se fecha ao terminar.
+
+| Comando | O que faz |
+|---|---|
+| `diagnostico --relatorio --cliente "Maria"` | Diagnóstico com relatório (`--saida` escolhe a pasta) |
+| `hardware` | Informações do hardware |
+| `perfis` | Lista os perfis de instalação |
+| `instalar --perfil escritorio` | Instala os programas do perfil |
+| `atualizar` | Atualiza todos os programas, sem perguntar |
+| `limpar --simular` | Mostra o que seria apagado; sem `--simular`, apaga sem perguntar |
+| `ponto-restauracao` | Cria um ponto de restauração |
+| `backup-drivers E:\Backup` | Exporta os drivers instalados |
+
+Códigos de saída: `0` sucesso, `1` falha, `2` diagnóstico com problema crítico.
+
+## 📦 Perfis de Instalação
+Edite o `perfis.json` que fica ao lado do executável para mudar os programas e perfis. O `id` é o do Winget (`winget search nome`). Sem o arquivo, a ferramenta usa a lista padrão.
 
 ---
 
@@ -23,7 +45,7 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 
 ![.NET](https://img.shields.io/badge/.NET-512BD4?style=flat-square&logo=dotnet&logoColor=white) ![Gemini](https://img.shields.io/badge/AI--Assisted-Gemini-12B5DE?style=flat-square&logo=google-gemini&logoColor=white)
 
-* **Linguagem:** C# (.NET 8)
+* **Linguagem:** C# (.NET 10)
 * **Interface:** Spectre.Console (Rich CLI)
 * **Consultas:** WMI (Windows Management Instrumentation)
 * **Desenvolvimento Assistido:** Google Gemini (Otimização de algoritmos e UX/UI).
@@ -31,35 +53,26 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 ---
 
 ## 📂 Estrutura do Projeto
-A organização das pastas foi pensada para separar a interface da lógica de negócio:
-
 ```
-ToolManutencao/
-│
+FerramentaDeCLI/
+├── .github/workflows/release.yml   # Publica o executável no GitHub Releases
 ├── src/
-│   └── ToolManutencao.Console/         # Projeto principal
-│       ├── Commands/                   # Lógica dos comandos do menu
-│       ├── Services/                   # Lógica de hardware, WMI e Winget
-│       ├── Models/                     # Classes de dados (ex: HardwareInfo)
-│       ├── Program.cs                  # Ponto de entrada (Main)
-│       └── ToolManutencao.csproj       # Arquivo de projeto .NET
-│
-├── .gitignore                          # Filtro de arquivos para o Git
-└── README.md                           # Documentação do projeto
+│   ├── Commands/                   # Menus e telas
+│   │   └── Cli/                    # Modo por comando
+│   ├── Models/                     # Estruturas de dados
+│   ├── Services/                   # Lógica: hardware, Winget, rede, backup, log
+│   ├── Program.cs                  # Ponto de entrada
+│   ├── Servicos.cs                 # Monta os serviços
+│   └── perfis.json                 # Programas e perfis de instalação
+└── Testes-Pendentes.pdf            # Testes manuais que faltam
 ```
 
 ---
 
-## 🔍 Explicação dos Diretórios
-* **Commands:** Gerencia o que acontece quando o usuário escolhe uma opção no menu. Separa a interface da lógica bruta.
-* **Services:** Onde a "mágica" acontece. Contém o código que fala com o Windows para ler sensores ou baixar programas.
-* **Models:** Contém as estruturas de dados. É como o sistema entende o que é um "Processador" ou uma "Memória".
-* **Program.cs:** O ponto de partida onde o sistema nasce e configura o ambiente de execução.
-
 ## ⚙️ Requisitos
-* **Windows 10/11** (Para suporte total ao Winget e WMI).
-* **.NET SDK 8.0+.**
-* **Permissões de Administrador** (Necessário para a instalação de softwares e certas consultas de hardware).
+* **Windows 10/11.** No Linux funcionam apenas as informações de hardware, a rede e a limpeza do APT.
+* **Permissões de Administrador.**
+* **.NET SDK 10.0+**, só para compilar.
 
 ## 🚀 Como Compilar e Rodar
 1 - Certifique-se de ter o SDK do .NET instalado.
@@ -75,10 +88,16 @@ Start-Process dotnet -ArgumentList "run --project src/FerramentaDeManutencao.csp
 4 - Para gerar o executável final para o Windows:
 
 ```
-dotnet publish -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:PublishTrimmed=false /p:IncludeNativeLibrariesForSelfExtract=true
+dotnet publish src/FerramentaDeManutencao.csproj -c Release -r win-x64 --self-contained true /p:PublishSingleFile=true /p:PublishTrimmed=false /p:IncludeNativeLibrariesForSelfExtract=true
 ```
 
 5 - Para gerar o executável final para o Linux:
 ```
-dotnet publish -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true
+dotnet publish src/FerramentaDeManutencao.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true
+```
+
+6 - Para publicar uma versão no GitHub Releases, envie uma tag:
+```
+git tag v1.0.0
+git push origin v1.0.0
 ```

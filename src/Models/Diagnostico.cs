@@ -4,7 +4,8 @@ namespace ToolManutencao.Models
 
     public record ItemDiagnostico(string Categoria, string Nome, Nivel Nivel, string Valor, string? Recomendacao = null);
 
-    public record DiscoInfo(string Modelo, string Tipo, string Tamanho, string Status, int? SaudeWindows, uint? SetoresRealocados);
+    public record DiscoInfo(string Modelo, string Tipo, string Tamanho, string Status, int? SaudeWindows, uint? SetoresRealocados,
+        int? Temperatura = null, long? HorasDeUso = null);
 
     public record DadosAtendimento(string Cliente, string Tecnico, string Servicos);
 

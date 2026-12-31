@@ -1,7 +1,5 @@
 using System.Management;
 using System.Runtime.Versioning;
-using Spectre.Console;
-using ToolManutencao.Commands;
 using System.Runtime.InteropServices;
 using System.Text.RegularExpressions;
 using Microsoft.Win32;
@@ -15,25 +13,7 @@ namespace ToolManutencao.Services
         private readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
         private readonly ProcessRunner _runner;
 
-        private readonly EventosService _eventos;
-
-        public HardwareService(ProcessRunner runner, EventosService eventos)
-        {
-            _runner = runner;
-            _eventos = eventos;
-        }
-
-        public Table GetHardwareTable()
-        {
-            var table = new Table().Border(TableBorder.Rounded);
-            table.AddColumn("[bold blue]Componente[/]");
-            table.AddColumn("[bold blue]Detalhes[/]");
-
-            foreach (var (componente, detalhes) in LerHardware())
-                table.AddRow(componente, Markup.Escape(detalhes));
-
-            return table;
-        }
+        public HardwareService(ProcessRunner runner) => _runner = runner;
 
         public List<(string Componente, string Detalhes)> LerHardware()
         {
@@ -123,26 +103,31 @@ namespace ToolManutencao.Services
             using var searcher = new ManagementObjectSearcher("SELECT Index, Model, Status, Size, PNPDeviceID FROM Win32_DiskDrive");
             foreach (ManagementObject disco in searcher.Get())
             {
-                var (tipo, saude) = detalhes.GetValueOrDefault(disco["Index"]?.ToString() ?? "", ("tipo não informado", null));
+                var detalhe = detalhes.GetValueOrDefault(disco["Index"]?.ToString() ?? "") ?? new DetalheDisco("tipo não informado", null, null, null);
                 discos.Add(new DiscoInfo(
                     disco["Model"]?.ToString() ?? "Desconhecido",
-                    tipo,
+                    detalhe.Tipo,
                     FormatarTamanhoDisco(Convert.ToUInt64(disco["Size"] ?? 0)),
                     disco["Status"]?.ToString() ?? "N/A",
-                    saude,
-                    setores.TryGetValue(disco["PNPDeviceID"]?.ToString() ?? "", out uint valor) ? valor : null));
+                    detalhe.Saude,
+                    setores.TryGetValue(disco["PNPDeviceID"]?.ToString() ?? "", out uint valor) ? valor : null,
+                    detalhe.Temperatura,
+                    detalhe.HorasDeUso));
             }
             return discos;
         }
 
-        // Número do disco -> tipo e saúde (0 = saudável, 1 = alerta, 2 = com defeito) informados pelo próprio Windows
-        private static Dictionary<string, (string Tipo, int? Saude)> LerDetalhesDosDiscos()
+        // Saude: 0 = saudável, 1 = alerta, 2 = com defeito
+        private record DetalheDisco(string Tipo, int? Saude, int? Temperatura, long? HorasDeUso);
+
+        // Número do disco -> detalhes informados pelo próprio Windows
+        private static Dictionary<string, DetalheDisco> LerDetalhesDosDiscos()
         {
             const int barramentoUsb = 7, barramentoNvme = 17;
-            var detalhes = new Dictionary<string, (string, int?)>();
+            var detalhes = new Dictionary<string, DetalheDisco>();
             try
             {
-                using var searcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT DeviceId, MediaType, BusType, HealthStatus FROM MSFT_PhysicalDisk");
+                using var searcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT * FROM MSFT_PhysicalDisk");
                 foreach (ManagementObject disco in searcher.Get())
                 {
                     string tipo = (Convert.ToInt32(disco["BusType"] ?? 0), Convert.ToInt32(disco["MediaType"] ?? 0)) switch
@@ -154,11 +139,28 @@ namespace ToolManutencao.Services
                         _ => "tipo não informado"
                     };
                     int? saude = disco["HealthStatus"] is { } valor ? Convert.ToInt32(valor) : null;
-                    detalhes[disco["DeviceId"]?.ToString() ?? ""] = (tipo, saude);
+                    var (temperatura, horas) = LerContadores(disco);
+                    detalhes[disco["DeviceId"]?.ToString() ?? ""] = new DetalheDisco(tipo, saude, temperatura, horas);
                 }
             }
             catch (ManagementException) { /* Sem essa consulta, tipo e saúde aparecem como não informados */ }
             return detalhes;
+        }
+
+        // Zero significa que o disco não informa o valor
+        private static (int? Temperatura, long? Horas) LerContadores(ManagementObject disco)
+        {
+            try
+            {
+                foreach (ManagementObject contador in disco.GetRelated("MSFT_StorageReliabilityCounter"))
+                {
+                    int temperatura = Convert.ToInt32(contador["Temperature"] ?? 0);
+                    long horas = Convert.ToInt64(contador["PowerOnHours"] ?? 0);
+                    return (temperatura > 0 ? temperatura : null, horas > 0 ? horas : null);
+                }
+            }
+            catch (ManagementException) { /* Exige administrador e nem todo disco oferece */ }
+            return (null, null);
         }
 
         private static long? LerVramDoRegistro(string nomeGpu)
@@ -287,106 +289,6 @@ namespace ToolManutencao.Services
             }
         }
 
-        public void ExibirMenuTestes()
-        {
-            bool voltar = false;
-            while (!voltar)
-            {
-                AnsiConsole.Clear();
-                AnsiConsole.Write(new FigletText("Testes").Centered().Color(Color.Yellow));
-                AnsiConsole.WriteLine();
-
-                var opt = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("[yellow]Selecione o teste desejado:[/]")
-                        .AddChoices("Saúde dos Discos (S.M.A.R.T)", "Saúde da Memória RAM", "Voltar"));
-
-                switch (opt)
-                {
-                    case "Saúde dos Discos (S.M.A.R.T)":
-                        ExibirSaudeDiscos();
-                        AnsiConsole.MarkupLine("\n[grey]Pressione qualquer tecla para voltar...[/]");
-                        Console.ReadKey();
-                        break;
-
-                    case "Saúde da Memória RAM":
-                        VerificarSaudeRAM();
-                        AnsiConsole.MarkupLine("\n[grey]Pressione qualquer tecla para voltar...[/]");
-                        Console.ReadKey();
-                        break;
-
-                    case "Voltar":
-                        voltar = true;
-                        break;
-                }
-            }
-        }
-
-        public void ExibirSaudeDiscos()
-        {
-            AnsiConsole.Clear();
-            AnsiConsole.Write(new FigletText("Saude Disco").Centered().Color(Color.Blue1));
-            AnsiConsole.Write(new Rule("[yellow]Teste de Integridade de Disco (S.M.A.R.T)[/]").RuleStyle("grey").Justify(Justify.Left));
-
-            try
-            {
-                var discos = LerDiscos();
-
-                if (discos.Count == 0)
-                {
-                    AnsiConsole.MarkupLine("[yellow]Nenhum disco detectado.[/]");
-                    return;
-                }
-
-                var table = new Table().Border(TableBorder.Rounded).Expand();
-                table.AddColumn("[bold]Modelo[/]");
-                table.AddColumn(new TableColumn("[bold]Status Geral[/]").Centered());
-                table.AddColumn(new TableColumn("[bold]Bad Blocks (Realocados)[/]").Centered());
-                table.AddColumn(new TableColumn("[bold]Tamanho[/]").Centered());
-
-                foreach (var disco in discos)
-                {
-                    var avaliacao = DiagnosticoService.AvaliarDisco(disco);
-                    string statusFormatado = avaliacao.Nivel switch
-                    {
-                        Nivel.Ok => "[green]Sem alertas[/]",
-                        Nivel.Atencao => "[yellow]Atenção[/]",
-                        Nivel.Critico => "[red]FALHA IMINENTE[/]",
-                        _ => "[grey]Não informado[/]"
-                    };
-
-                    // Ausência de leitura não é o mesmo que zero
-                    string badBlockDisplay = disco.SetoresRealocados switch
-                    {
-                        null => "[yellow]Não disponível[/]",
-                        0 => "[green]0[/]",
-                        _ => $"[red]{disco.SetoresRealocados}[/]"
-                    };
-
-                    table.AddRow(Markup.Escape(disco.Modelo), statusFormatado, badBlockDisplay, disco.Tamanho);
-                }
-
-                AnsiConsole.Write(table);
-                if (discos.Any(d => d.SetoresRealocados == null))
-                    AnsiConsole.MarkupLine("[grey]\"Não disponível\": o disco não informa esse contador ao Windows (comum em NVMe e USB) ou falta permissão de administrador.[/]");
-
-                var desejaExplicacao = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("\n[cyan]Deseja ver uma explicação sobre Bad Blocks?[/]")
-                        .AddChoices("Sim", "Não")) == "Sim";
-
-                if (desejaExplicacao)
-                {
-                    AnsiConsole.MarkupLine("\n[grey]INFO:[/] [white]Bad Blocks (Setores Realocados)[/] indicam que o disco encontrou erros físicos e moveu os dados para uma área de reserva.");
-                    AnsiConsole.MarkupLine("[grey]DICA:[/] Se o número estiver acima de [red]0[/] e subindo, faça backup dos seus dados imediatamente.");
-                }
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados de disco:[/] {Markup.Escape(ex.Message)}");
-            }
-        }
-
         // PNPDeviceID -> setores realocados, só para os discos que informam o contador
         private Dictionary<string, uint> LerSetoresRealocados()
         {
@@ -409,76 +311,12 @@ namespace ToolManutencao.Services
             return setores;
         }
 
-        public void VerificarSaudeRAM()
-        {
-            AnsiConsole.Clear();
-            // Título Figlet para padronizar o visual
-            AnsiConsole.Write(new FigletText("Saude RAM").Centered().Color(Color.Green1));
-            AnsiConsole.Write(new Rule("[yellow]Analise de Integridade da Memoria[/]").LeftJustified());
-
-            try
-            {
-                // Usando Win32_PhysicalMemory para maior compatibilidade com DDR4/DDR5
-                using var searcher = new ManagementObjectSearcher("SELECT BankLabel, Capacity, Speed, MemoryType, FormFactor FROM Win32_PhysicalMemory");
-                
-                var table = new Table().Border(TableBorder.Rounded).Expand();
-                table.AddColumn("Slot/Banco");
-                table.AddColumn(new TableColumn("Capacidade").Centered());
-                table.AddColumn(new TableColumn("Velocidade").Centered());
-                table.AddColumn(new TableColumn("Status (Hardware)").Centered());
-
-                var pentes = searcher.Get();
-                if (pentes.Count == 0)
-                {
-                    AnsiConsole.MarkupLine("[yellow]Nenhum pente de memoria fisica detectado pelo WMI.[/]");
-                    return;
-                }
-
-                foreach (ManagementObject ram in pentes)
-                {
-                    string banco = ram["BankLabel"]?.ToString() ?? "N/A";
-                    ulong bytes = Convert.ToUInt64(ram["Capacity"] ?? 0);
-                    string velocidade = ram["Speed"]?.ToString() ?? "--";
-
-                    // Aparecer aqui só prova que o pente foi reconhecido, não que está sem defeito
-                    string statusFormatado = "[blue]Detectada[/]";
-
-                    table.AddRow(Markup.Escape(banco), $"{bytes / (1024 * 1024 * 1024)} GB", $"{velocidade} MHz", statusFormatado);
-                }
-
-                AnsiConsole.Write(table);
-
-                ExibirErrosWhea();
-                AnsiConsole.MarkupLine("\n[grey]INFO:[/] [blue]Detectada[/] significa apenas que a placa-mãe reconheceu o pente. Só um teste de memória confirma se há defeito.");
-
-                if (Tela.Confirmar("Abrir o Diagnóstico de Memória do Windows? (exige reiniciar o computador)", false))
-                {
-                    AnsiConsole.MarkupLine("[grey]Salve seus trabalhos: a janela do Windows pergunta se deseja reiniciar agora ou depois.[/]");
-                    var resultado = _runner.ExecutarInterativo("mdsched.exe");
-                    if (!resultado.Sucesso)
-                        AnsiConsole.MarkupLine($"[yellow]O diagnóstico não foi concluído: {Markup.Escape(resultado.Motivo)}[/]");
-                }
-            }
-            catch (Exception ex)
-            {
-                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados da RAM:[/] {Markup.Escape(ex.Message)}");
-            }
-        }
-
-        // Erros que o próprio hardware reportou ao Windows nos últimos 30 dias
-        private void ExibirErrosWhea()
-        {
-            int total;
-            try { total = _eventos.Contar("Microsoft-Windows-WHEA-Logger", "Level=1 or Level=2 or Level=3"); }
-            catch (InvalidOperationException ex)
-            {
-                AnsiConsole.MarkupLine($"[yellow]Erros de hardware: {Markup.Escape(ex.Message)}[/]");
-                return;
-            }
-
-            AnsiConsole.MarkupLine(total == 0
-                ? "[green]Nenhum erro de hardware (WHEA) registrado nos últimos 30 dias.[/]"
-                : $"[red]{EventosService.Formatar(total)} erro(s) de hardware (WHEA) nos últimos 30 dias.[/] [grey]Podem vir da RAM, da CPU ou de placas PCIe.[/]");
-        }
+        public static List<(string Banco, ulong Gb, string Velocidade)> LerPentes() =>
+            Wmi.Consultar("SELECT BankLabel, DeviceLocator, Capacity, Speed FROM Win32_PhysicalMemory")
+                .Select(ram => (
+                    $"{ram["DeviceLocator"]} {ram["BankLabel"]}".Trim(),
+                    Convert.ToUInt64(ram["Capacity"] ?? 0) / (1024 * 1024 * 1024),
+                    ram["Speed"] is { } velocidade ? $"{velocidade} MHz" : "Não informada"))
+                .ToList();
     }
 }

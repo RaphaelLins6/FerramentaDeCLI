@@ -8,11 +8,19 @@
     <UseWindowsForms>false</UseWindowsForms>
     <ApplicationIcon>infraestrutura-de-ti.ico</ApplicationIcon>
     <ApplicationManifest>app.manifest</ApplicationManifest>
+    <Version>1.0.0</Version>
   </PropertyGroup>
 
   <ItemGroup>
     <PackageReference Include="Spectre.Console" Version="0.49.1" />
+    <PackageReference Include="Spectre.Console.Cli" Version="0.49.1" />
     <PackageReference Include="System.Management" Version="8.0.0" />
+  </ItemGroup>
+
+  <!-- Embutido como padrão e copiado ao lado do executável, onde pode ser editado -->
+  <ItemGroup>
+    <EmbeddedResource Include="perfis.json" LogicalName="perfis.json" />
+    <None Update="perfis.json" CopyToOutputDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
 </Project>

@@ -1,0 +1,45 @@
+{
+  "programas": [
+    { "nome": "Google Chrome", "id": "Google.Chrome" },
+    { "nome": "Mozilla Firefox", "id": "Mozilla.Firefox" },
+    { "nome": "Zoom", "id": "Zoom.Zoom" },
+    { "nome": "Microsoft Teams", "id": "Microsoft.Teams" },
+    { "nome": "VLC Media Player", "id": "VideoLAN.VLC" },
+    { "nome": "Adobe Acrobat Reader DC", "id": "Adobe.Acrobat.Reader.64-bit" },
+    { "nome": "Microsoft Office 365", "id": "Microsoft.Office" },
+    { "nome": "LibreOffice", "id": "TheDocumentFoundation.LibreOffice" },
+    { "nome": "Google Drive", "id": "Google.GoogleDrive" },
+    { "nome": "AnyDesk", "id": "AnyDesk.AnyDesk" },
+    { "nome": "TeamViewer", "id": "TeamViewer.TeamViewer" },
+    { "nome": "7-Zip", "id": "7zip.7zip" },
+    { "nome": "WinRAR", "id": "RARLab.WinRAR" },
+    { "nome": "Java Runtime Environment", "id": "Oracle.JavaRuntimeEnvironment" },
+    { "nome": "Visual Studio Code", "id": "Microsoft.VisualStudioCode" },
+    { "nome": "Git", "id": "Git.Git" },
+    { "nome": ".NET SDK 10", "id": "Microsoft.DotNet.SDK.10" },
+    { "nome": "Node.js LTS", "id": "OpenJS.NodeJS.LTS" },
+    { "nome": "Notepad++", "id": "Notepad++.Notepad++" }
+  ],
+  "perfis": [
+    {
+      "nome": "Básico",
+      "descricao": "Uso doméstico",
+      "programas": [ "Google.Chrome", "VideoLAN.VLC", "Adobe.Acrobat.Reader.64-bit", "7zip.7zip" ]
+    },
+    {
+      "nome": "Escritório",
+      "descricao": "Office, reuniões e suporte remoto",
+      "programas": [ "Google.Chrome", "Microsoft.Office", "Microsoft.Teams", "Adobe.Acrobat.Reader.64-bit", "7zip.7zip", "AnyDesk.AnyDesk" ]
+    },
+    {
+      "nome": "Escola",
+      "descricao": "Programas gratuitos para estudo",
+      "programas": [ "Google.Chrome", "TheDocumentFoundation.LibreOffice", "Zoom.Zoom", "VideoLAN.VLC", "7zip.7zip" ]
+    },
+    {
+      "nome": "Desenvolvimento",
+      "descricao": "Ferramentas de programação",
+      "programas": [ "Google.Chrome", "Microsoft.VisualStudioCode", "Git.Git", "Microsoft.DotNet.SDK.10", "OpenJS.NodeJS.LTS", "Notepad++.Notepad++", "7zip.7zip" ]
+    }
+  ]
+}

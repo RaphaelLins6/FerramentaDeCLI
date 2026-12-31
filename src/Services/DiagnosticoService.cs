@@ -2,7 +2,6 @@ using System.Globalization;
 using System.Management;
 using System.Net;
 using System.Net.NetworkInformation;
-using System.Net.Sockets;
 using System.Runtime.Versioning;
 using Microsoft.Win32;
 using ToolManutencao.Models;
@@ -84,14 +83,19 @@ namespace ToolManutencao.Services
         {
             const int saudavel = 0, alerta = 1, comDefeito = 2;
             string nome = $"{disco.Modelo} ({disco.Tamanho})";
-            string setores = disco.SetoresRealocados is uint n ? (n == 1 ? "1 setor realocado" : $"{n} setores realocados") : "contador de setores não disponível";
+            string detalhes = disco.SetoresRealocados is uint n ? (n == 1 ? "1 setor realocado" : $"{n} setores realocados") : "contador de setores não disponível";
+            if (disco.HorasDeUso is long horas) detalhes += $", {horas:N0} horas de uso";
+            if (disco.Temperatura is int graus) detalhes += $", {graus} °C";
 
             if (disco.SaudeWindows == comDefeito || disco.Status.Equals("Pred Fail", StringComparison.OrdinalIgnoreCase))
-                return new(Armazenamento, nome, Nivel.Critico, $"Falha iminente, {setores}", "Fazer backup imediatamente e substituir o disco.");
+                return new(Armazenamento, nome, Nivel.Critico, $"Falha iminente, {detalhes}", "Fazer backup imediatamente e substituir o disco.");
             if (disco.SaudeWindows == alerta || disco.SetoresRealocados > 0)
-                return new(Armazenamento, nome, Nivel.Atencao, $"Sinais de desgaste, {setores}", "Fazer backup e acompanhar: se o número subir, substituir o disco.");
+                return new(Armazenamento, nome, Nivel.Atencao, $"Sinais de desgaste, {detalhes}", "Fazer backup e acompanhar: se o número subir, substituir o disco.");
+            // SSDs trabalham normalmente mais quentes que HDs
+            if (disco.Temperatura >= (disco.Tipo is "SSD" or "NVMe" ? 70 : 55))
+                return new(Armazenamento, nome, Nivel.Atencao, $"Temperatura alta, {detalhes}", "Limpar o computador e melhorar a ventilação.");
             if (disco.SaudeWindows == saudavel || disco.Status.Equals("OK", StringComparison.OrdinalIgnoreCase))
-                return new(Armazenamento, nome, Nivel.Ok, $"Sem alertas, {setores}");
+                return new(Armazenamento, nome, Nivel.Ok, $"Sem alertas, {detalhes}");
             return new(Armazenamento, nome, Nivel.Indisponivel, "O disco não informa a saúde ao Windows");
         }
 
@@ -111,7 +115,7 @@ namespace ToolManutencao.Services
 
         private static IEnumerable<ItemDiagnostico> VerificarMemoria()
         {
-            var so = Consultar("SELECT TotalVisibleMemorySize, FreePhysicalMemory FROM Win32_OperatingSystem").First();
+            var so = Wmi.Consultar("SELECT TotalVisibleMemorySize, FreePhysicalMemory FROM Win32_OperatingSystem").First();
             double totalGb = Convert.ToDouble(so["TotalVisibleMemorySize"]) / (1024 * 1024);
             double livreGb = Convert.ToDouble(so["FreePhysicalMemory"]) / (1024 * 1024);
             double uso = (totalGb - livreGb) * 100 / totalGb;
@@ -134,7 +138,7 @@ namespace ToolManutencao.Services
 
         private static IEnumerable<ItemDiagnostico> VerificarAntivirus()
         {
-            var produtos = Consultar("SELECT displayName, productState FROM AntiVirusProduct", @"root\SecurityCenter2")
+            var produtos = Wmi.Consultar("SELECT displayName, productState FROM AntiVirusProduct", @"root\SecurityCenter2")
                 .Select(o => (Nome: o["displayName"]?.ToString() ?? "Antivírus", Estado: LerEstadoAntivirus(Convert.ToUInt32(o["productState"] ?? 0))))
                 .ToList();
             yield return AvaliarAntivirus(produtos);
@@ -157,7 +161,7 @@ namespace ToolManutencao.Services
 
         private static IEnumerable<ItemDiagnostico> VerificarFirewall()
         {
-            var desligados = Consultar("SELECT InstanceID, Enabled FROM MSFT_NetFirewallProfile", @"root\StandardCimv2")
+            var desligados = Wmi.Consultar("SELECT InstanceID, Enabled FROM MSFT_NetFirewallProfile", @"root\StandardCimv2")
                 .Where(o => Convert.ToInt32(o["Enabled"] ?? 0) == 0)
                 .Select(o => (o["InstanceID"]?.ToString() ?? "").Split('|').Last())
                 .Select(p => p switch { "Domain" => "Domínio", "Private" => "Privado", "Public" => "Público", _ => p })
@@ -169,7 +173,7 @@ namespace ToolManutencao.Services
 
         private static IEnumerable<ItemDiagnostico> VerificarBitLocker()
         {
-            var volumes = Consultar("SELECT DriveLetter, ProtectionStatus FROM Win32_EncryptableVolume", @"root\CIMV2\Security\MicrosoftVolumeEncryption")
+            var volumes = Wmi.Consultar("SELECT DriveLetter, ProtectionStatus FROM Win32_EncryptableVolume", @"root\CIMV2\Security\MicrosoftVolumeEncryption")
                 .Where(o => o["DriveLetter"] != null)
                 .Select(o => (Letra: o["DriveLetter"].ToString()!, Status: Convert.ToInt32(o["ProtectionStatus"] ?? 2)))
                 .OrderBy(v => v.Letra)
@@ -181,7 +185,7 @@ namespace ToolManutencao.Services
 
         private static IEnumerable<ItemDiagnostico> VerificarTpm()
         {
-            var tpm = Consultar("SELECT SpecVersion, IsEnabled_InitialValue FROM Win32_Tpm", @"root\CIMV2\Security\MicrosoftTpm").FirstOrDefault();
+            var tpm = Wmi.Consultar("SELECT SpecVersion, IsEnabled_InitialValue FROM Win32_Tpm", @"root\CIMV2\Security\MicrosoftTpm").FirstOrDefault();
             string valor = tpm == null
                 ? "Não detectado"
                 : $"Versão {tpm["SpecVersion"]?.ToString()?.Split(',')[0]}, {(tpm["IsEnabled_InitialValue"] is true ? "ativado" : "desativado")}";
@@ -201,7 +205,7 @@ namespace ToolManutencao.Services
         {
             const string idWindows = "55c92734-d682-4d71-983e-d6ec3f16059f";
             const int licenciado = 1;
-            bool ativado = Consultar($"SELECT LicenseStatus FROM SoftwareLicensingProduct WHERE ApplicationID='{idWindows}' AND PartialProductKey IS NOT NULL")
+            bool ativado = Wmi.Consultar($"SELECT LicenseStatus FROM SoftwareLicensingProduct WHERE ApplicationID='{idWindows}' AND PartialProductKey IS NOT NULL")
                 .Any(o => Convert.ToInt32(o["LicenseStatus"] ?? 0) == licenciado);
             yield return ativado
                 ? new(Sistema, "Ativação do Windows", Nivel.Ok, "Ativado")
@@ -211,7 +215,7 @@ namespace ToolManutencao.Services
         private static IEnumerable<ItemDiagnostico> VerificarAtualizacoes()
         {
             // O WMI devolve a data sempre no formato americano
-            var datas = Consultar("SELECT InstalledOn FROM Win32_QuickFixEngineering")
+            var datas = Wmi.Consultar("SELECT InstalledOn FROM Win32_QuickFixEngineering")
                 .Select(o => DateTime.TryParse(o["InstalledOn"]?.ToString(), CultureInfo.InvariantCulture, DateTimeStyles.None, out var d) ? d : (DateTime?)null)
                 .Where(d => d != null)
                 .ToList();
@@ -253,7 +257,7 @@ namespace ToolManutencao.Services
         private static IEnumerable<ItemDiagnostico> VerificarDispositivos()
         {
             const int desativadoPeloUsuario = 22, semDriver = 28, desconectado = 45;
-            var problemas = Consultar("SELECT Name, DeviceID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0")
+            var problemas = Wmi.Consultar("SELECT Name, DeviceID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE ConfigManagerErrorCode <> 0")
                 .Select(o => (Nome: o["Name"]?.ToString() ?? o["DeviceID"]?.ToString() ?? "Desconhecido", Codigo: Convert.ToInt32(o["ConfigManagerErrorCode"])))
                 .Where(d => d.Codigo is not (desativadoPeloUsuario or desconectado))
                 .ToList();
@@ -272,7 +276,7 @@ namespace ToolManutencao.Services
         {
             // Ignora as contas internas do Windows, que repetem os mesmos programas
             string[] contasInternas = [@"HKU\S-1-5-18\", @"HKU\S-1-5-19\", @"HKU\S-1-5-20\", @"HKU\.DEFAULT\"];
-            var programas = Consultar("SELECT Name, Location FROM Win32_StartupCommand")
+            var programas = Wmi.Consultar("SELECT Name, Location FROM Win32_StartupCommand")
                 .Where(o => !contasInternas.Any(c => (o["Location"]?.ToString() ?? "").StartsWith(c, StringComparison.OrdinalIgnoreCase)))
                 .Select(o => o["Name"]?.ToString() ?? "")
                 .Where(n => n.Length > 0)
@@ -289,11 +293,7 @@ namespace ToolManutencao.Services
         private static IEnumerable<ItemDiagnostico> VerificarRede()
         {
             bool internet = Responde(IPAddress.Parse("8.8.8.8")) || Responde(IPAddress.Parse("1.1.1.1"));
-            var gateway = NetworkInterface.GetAllNetworkInterfaces()
-                .Where(n => n.OperationalStatus == OperationalStatus.Up && n.NetworkInterfaceType != NetworkInterfaceType.Loopback)
-                .SelectMany(n => n.GetIPProperties().GatewayAddresses)
-                .Select(g => g.Address)
-                .FirstOrDefault(a => a.AddressFamily == AddressFamily.InterNetwork && !a.Equals(IPAddress.Any));
+            var gateway = RedeService.ObterGateway();
 
             if (gateway == null)
                 yield return new(Rede, "Roteador", Nivel.Atencao, "Nenhum gateway configurado", "Verificar cabo, Wi-Fi e DHCP.");
@@ -330,10 +330,10 @@ namespace ToolManutencao.Services
         private static IEnumerable<ItemDiagnostico> VerificarBateria()
         {
             // Computador de mesa: não há o que avaliar
-            if (!Consultar("SELECT DeviceID FROM Win32_Battery").Any()) yield break;
+            if (!Wmi.Consultar("SELECT DeviceID FROM Win32_Battery").Any()) yield break;
 
-            double original = Consultar("SELECT DesignedCapacity FROM BatteryStaticData", @"root\WMI").Sum(o => Convert.ToDouble(o["DesignedCapacity"] ?? 0));
-            double atual = Consultar("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\WMI").Sum(o => Convert.ToDouble(o["FullChargedCapacity"] ?? 0));
+            double original = Wmi.Consultar("SELECT DesignedCapacity FROM BatteryStaticData", @"root\WMI").Sum(o => Convert.ToDouble(o["DesignedCapacity"] ?? 0));
+            double atual = Wmi.Consultar("SELECT FullChargedCapacity FROM BatteryFullChargedCapacity", @"root\WMI").Sum(o => Convert.ToDouble(o["FullChargedCapacity"] ?? 0));
             yield return AvaliarBateria(original, atual);
         }
 
@@ -352,8 +352,8 @@ namespace ToolManutencao.Services
         {
             try
             {
-                var pc = Consultar("SELECT Manufacturer, Model FROM Win32_ComputerSystem").FirstOrDefault();
-                var bios = Consultar("SELECT SerialNumber FROM Win32_BIOS").FirstOrDefault();
+                var pc = Wmi.Consultar("SELECT Manufacturer, Model FROM Win32_ComputerSystem").FirstOrDefault();
+                var bios = Wmi.Consultar("SELECT SerialNumber FROM Win32_BIOS").FirstOrDefault();
                 return (Limpar($"{pc?["Manufacturer"]} {pc?["Model"]}"), Limpar(bios?["SerialNumber"]?.ToString()));
             }
             catch (ManagementException ex)
@@ -368,12 +368,5 @@ namespace ToolManutencao.Services
             string.IsNullOrWhiteSpace(valor) || valor.Contains("O.E.M.", StringComparison.OrdinalIgnoreCase)
             || valor.Contains("System manufacturer", StringComparison.OrdinalIgnoreCase) || valor.Contains("Default string", StringComparison.OrdinalIgnoreCase)
                 ? "Não informado" : valor.Trim();
-
-        private static List<ManagementObject> Consultar(string consulta, string escopo = @"root\cimv2")
-        {
-            var opcoes = new System.Management.EnumerationOptions { Timeout = TimeSpan.FromSeconds(30) };
-            using var searcher = new ManagementObjectSearcher(new ManagementScope(escopo), new ObjectQuery(consulta), opcoes);
-            return searcher.Get().Cast<ManagementObject>().ToList();
-        }
     }
 }

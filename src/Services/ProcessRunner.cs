@@ -6,7 +6,10 @@ namespace ToolManutencao.Services
 {
     public record ResultadoProcesso(int? CodigoSaida, string Saida, string Erro, string? Falha = null)
     {
-        public bool Sucesso => Falha == null && CodigoSaida == 0;
+        /// <summary>Alguns programas usam códigos diferentes de zero para indicar sucesso.</summary>
+        public bool CodigoAceito { get; init; }
+
+        public bool Sucesso => Falha == null && (CodigoSaida == 0 || CodigoAceito);
 
         // Texto curto para exibir ao usuário quando algo dá errado
         public string Motivo => Falha ?? $"código de saída {CodigoSaida}";
@@ -29,7 +32,7 @@ namespace ToolManutencao.Services
         public void Registrar(string mensagem) => _log.Registrar(mensagem);
 
         /// <summary>Executa sem mostrar nada na tela e captura a saída.</summary>
-        public ResultadoProcesso Executar(string arquivo, string[] argumentos, TimeSpan? tempoLimite = null, Encoding? codificacao = null)
+        public ResultadoProcesso Executar(string arquivo, string[] argumentos, TimeSpan? tempoLimite = null, Encoding? codificacao = null, Func<int, bool>? aceitar = null)
         {
             var limite = tempoLimite ?? TempoLimitePadrao;
             var psi = CriarInfo(arquivo, argumentos);
@@ -51,7 +54,10 @@ namespace ToolManutencao.Services
                     return new ResultadoProcesso(null, "", "", $"tempo limite de {limite} excedido");
                 }
 
-                return new ResultadoProcesso(processo.ExitCode, saida.GetAwaiter().GetResult().Trim(), erro.GetAwaiter().GetResult().Trim());
+                return new ResultadoProcesso(processo.ExitCode, saida.GetAwaiter().GetResult().Trim(), erro.GetAwaiter().GetResult().Trim())
+                {
+                    CodigoAceito = aceitar?.Invoke(processo.ExitCode) ?? false
+                };
             });
         }
 

@@ -8,50 +8,51 @@ namespace ToolManutencao.Commands
     /// <summary>Tela do diagnóstico completo: executa, mostra o resumo e gera o relatório.</summary>
     public class DiagnosticoCommand
     {
-        private readonly DiagnosticoService _diagnostico;
-        private readonly RelatorioHtmlService _relatorios;
-        private readonly ProcessRunner _runner;
+        private readonly Servicos _servicos;
 
-        public DiagnosticoCommand(DiagnosticoService diagnostico, RelatorioHtmlService relatorios, ProcessRunner runner)
-        {
-            _diagnostico = diagnostico;
-            _relatorios = relatorios;
-            _runner = runner;
-        }
+        public DiagnosticoCommand(Servicos servicos) => _servicos = servicos;
 
         public void Executar()
         {
-            AnsiConsole.Clear();
-            AnsiConsole.Write(new FigletText("Diagnostico").Centered().Color(Color.Orange1));
+            Tela.Titulo("Diagnostico", Color.Orange1);
             AnsiConsole.MarkupLine("[grey]Somente leitura: nada será alterado no computador.[/]\n");
+            var relatorio = Diagnosticar();
 
+            if (Tela.Confirmar("\nGerar o relatório em HTML?", true))
+            {
+                AnsiConsole.MarkupLine("[grey]Os campos abaixo são opcionais.[/]");
+                var atendimento = new DadosAtendimento(Tela.Perguntar("Cliente"), Tela.Perguntar("Técnico"), Tela.Perguntar("Serviços realizados"));
+                var caminho = Salvar(_servicos.Relatorios, relatorio, atendimento);
+                if (caminho != null && Tela.Confirmar("Abrir agora?", true)) Abrir(caminho);
+            }
+            Tela.Pausar();
+        }
+
+        public RelatorioDiagnostico Diagnosticar()
+        {
             var relatorio = AnsiConsole.Status().Start("Iniciando...", ctx =>
-                _diagnostico.Executar(etapa => ctx.Status($"Verificando: {Markup.Escape(etapa)}...")));
-
+                _servicos.Diagnostico.Executar(etapa => ctx.Status($"Verificando: {Markup.Escape(etapa)}...")));
             MostrarResumo(relatorio);
+            return relatorio;
+        }
 
-            if (!Tela.Confirmar("\nGerar o relatório em HTML?", true)) return;
-
-            var atendimento = new DadosAtendimento(
-                Perguntar("Cliente"), Perguntar("Técnico"), Perguntar("Serviços realizados"));
-
-            string caminho;
+        /// <returns>O caminho do arquivo, ou nulo se não foi possível salvar.</returns>
+        public string? Salvar(RelatorioHtmlService destino, RelatorioDiagnostico relatorio, DadosAtendimento atendimento)
+        {
             try
             {
-                caminho = _relatorios.Salvar(relatorio, atendimento);
+                string caminho = destino.Salvar(relatorio, atendimento);
+                _servicos.Runner.Registrar($"RELATÓRIO salvo em {caminho}");
+                AnsiConsole.MarkupLine($"\n[green]Relatório salvo em:[/] {Markup.Escape(caminho)}");
+                AnsiConsole.MarkupLine("[grey]Para gerar um PDF, abra no navegador e use Imprimir > Salvar como PDF.[/]");
+                return caminho;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
-                _runner.Registrar($"FALHA   Salvar relatório: {ex.Message}");
+                _servicos.Runner.Registrar($"FALHA   Salvar relatório: {ex.Message}");
                 AnsiConsole.MarkupLine($"[red]Não foi possível salvar o relatório:[/] {Markup.Escape(ex.Message)}");
-                return;
+                return null;
             }
-
-            _runner.Registrar($"RELATÓRIO salvo em {caminho}");
-            AnsiConsole.MarkupLine($"\n[green]Relatório salvo em:[/] {Markup.Escape(caminho)}");
-            AnsiConsole.MarkupLine("[grey]Para gerar um PDF, abra no navegador e use Imprimir > Salvar como PDF.[/]");
-
-            if (Tela.Confirmar("Abrir agora?", true)) Abrir(caminho);
         }
 
         private static void MostrarResumo(RelatorioDiagnostico relatorio)
@@ -73,9 +74,6 @@ namespace ToolManutencao.Commands
             AnsiConsole.MarkupLine($"[bold]{Markup.Escape(RelatorioHtmlService.Resumo(relatorio))}[/]");
         }
 
-        private static string Perguntar(string campo) =>
-            AnsiConsole.Prompt(new TextPrompt<string>($"{campo} [grey](opcional)[/]:").AllowEmpty()).Trim();
-
         private void Abrir(string caminho)
         {
             try
@@ -85,7 +83,7 @@ namespace ToolManutencao.Commands
             }
             catch (Exception ex)
             {
-                _runner.Registrar($"FALHA   Abrir relatório: {ex.Message}");
+                _servicos.Runner.Registrar($"FALHA   Abrir relatório: {ex.Message}");
                 AnsiConsole.MarkupLine("[yellow]Não foi possível abrir. Abra o arquivo manualmente.[/]");
             }
         }
