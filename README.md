@@ -13,6 +13,7 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 * **Diagnóstico de Saúde:** Relatório rápido sobre a integridade do sistema.
 * **Ferramentas de Rede:** Comandos para identificar problemas na rede.
 * **Otimizações de Sistema:** Automação de comandos de CMD.
+* **Registro em Log:** Cada comando executado fica em `C:\ProgramData\FerramentaDeManutencao\Logs`, com resultado e código de saída.
 * **Interface Moderna:** Relatório rápido sobre a integridade do sistema.
 
 ---

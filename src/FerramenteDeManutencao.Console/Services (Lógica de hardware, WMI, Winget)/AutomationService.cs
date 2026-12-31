@@ -1,6 +1,7 @@
-using System.Diagnostics;
-using Spectre.Console;
 using System.Runtime.InteropServices;
+using System.Text;
+using System.Text.RegularExpressions;
+using Spectre.Console;
 
 namespace ToolManutencao.Services
 {
@@ -23,11 +24,8 @@ namespace ToolManutencao.Services
             // PDF
             { "Adobe Acrobat Reader DC", "Adobe.Acrobat.Reader.64-bit" },
 
-            // Segurança
-            { "Panda Antivirus", "PandaSecurity.PandaFreeAntivirus" },
-
             // Acesso Remoto
-            { "AnyDesk", "AnyDeskSoftware.AnyDesk" },
+            { "AnyDesk", "AnyDesk.AnyDesk" },
             { "TeamViewer", "TeamViewer.TeamViewer" },
 
             // Compressão
@@ -40,7 +38,18 @@ namespace ToolManutencao.Services
             { "Microsoft Office 365", "Microsoft.Office" }
         };
 
+        // Códigos do winget que indicam que o programa já está instalado e atualizado
+        private const int WingetSemAtualizacao = unchecked((int)0x8A15002B);
+        private const int WingetJaInstalado = unchecked((int)0x8A150061);
+
+        // DISM e instaladores: concluído, mas exige reiniciar
+        private const int ReinicioNecessario = 3010;
+
         private readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        private readonly ProcessRunner _runner;
+        private readonly LimpezaService _limpeza = new();
+
+        public AutomationService(ProcessRunner runner) => _runner = runner;
 
         // --- MÉTODOS DE INTERFACE (MENUS) ---
 
@@ -58,7 +67,7 @@ namespace ToolManutencao.Services
                         "Limpeza de Disco", 
                         "Reparo (SFC/DISM)", 
                         "Ativar Desempenho Máximo", 
-                        "Ativar Massgrave", 
+                        "Status da Licença do Windows", 
                         "Voltar" 
                     }));
 
@@ -73,8 +82,8 @@ namespace ToolManutencao.Services
                 case "Ativar Desempenho Máximo":
                     AtivarDesempenhoMaximo();
                     break;
-                case "Ativar Massgrave":
-                    AbrirMassgrave();
+                case "Status da Licença do Windows":
+                    ExibirStatusLicenca();
                     break;
             }
 
@@ -121,15 +130,18 @@ namespace ToolManutencao.Services
                 ? _programasDisponiveis.Keys 
                 : selecionados;
 
+            int sucessos = 0, falhas = 0;
             foreach (var nome in listaParaInstalar)
             {
                 if (_programasDisponiveis.TryGetValue(nome, out string? id))
                 {
-                    ExecutarInstalacaoWinget(nome, id);
+                    if (ExecutarInstalacaoWinget(nome, id)) sucessos++;
+                    else falhas++;
                 }
             }
 
-            AnsiConsole.MarkupLine("\n[green]Processo finalizado![/]");
+            AnsiConsole.MarkupLine($"\n[green]{sucessos} concluído(s)[/], [{(falhas > 0 ? "red" : "grey")}]{falhas} com falha[/].");
+            if (falhas > 0) MostrarCaminhoLog();
             Console.ReadKey();
         }
 
@@ -155,52 +167,30 @@ namespace ToolManutencao.Services
 
             if (comando == "Voltar") return;
 
-            string cmdExecutar = "";
-            bool precisaDeAdmin = false;
-
-            switch (comando)
+            string opcaoQuantidade = _isWindows ? "-n" : "-c";
+            string[] cmdExecutar = comando switch
             {
-                case "Teste de Latência (Ping 8.8.8.8)":
-                    cmdExecutar = _isWindows ? "ping 8.8.8.8 -n 10" : "ping 8.8.8.8 -c 10";
-                    break;
+                "Teste de Latência (Ping 8.8.8.8)" => ["ping", "8.8.8.8", opcaoQuantidade, "10"],
+                "Rastrear Rota (Tracert/Traceroute)" => [_isWindows ? "tracert" : "traceroute", "8.8.8.8"],
+                // Tenta o IP padrão mais comum, mas o ideal seria buscar o gateway dinamicamente
+                "Teste de Gateway Local (Ping Roteador)" => ["ping", "192.168.1.1", opcaoQuantidade, "5"],
+                "Verificar DNS (NSLookup)" => ["nslookup", "google.com"],
+                "Limpar Cache DNS (Flush DNS)" => _isWindows ? ["ipconfig", "/flushdns"] : ["sudo", "resolvectl", "flush-caches"],
+                _ => _isWindows ? ["ipconfig", "/all"] : ["ip", "a"]
+            };
 
-                case "Rastrear Rota (Tracert/Traceroute)":
-                    cmdExecutar = _isWindows ? "tracert 8.8.8.8" : "traceroute 8.8.8.8";
-                    break;
+            AnsiConsole.MarkupLine($"\n[yellow]Executando:[/] [white]{string.Join(' ', cmdExecutar)}[/]\n");
 
-                case "Teste de Gateway Local (Ping Roteador)":
-                    // Tenta o IP padrão mais comum, mas no Windows o ideal seria buscar o gateway dinamicamente
-                    cmdExecutar = _isWindows ? "ping 192.168.1.1 -n 5" : "ping 192.168.1.1 -c 5";
-                    break;
-
-                case "Verificar DNS (NSLookup)":
-                    cmdExecutar = "nslookup google.com";
-                    break;
-
-                case "Limpar Cache DNS (Flush DNS)":
-                    cmdExecutar = _isWindows ? "ipconfig /flushdns" : "sudo resolvectl flush-caches || sudo systemd-resolve --flush-caches";
-                    precisaDeAdmin = true;
-                    break;
-
-                case "Informações de Interface (IPConfig/IP A)":
-                    cmdExecutar = _isWindows ? "ipconfig /all" : "ip a";
-                    break;
+            // O flush no Windows roda silencioso; os demais mostram a saída em tempo real
+            if (comando == "Limpar Cache DNS (Flush DNS)" && _isWindows)
+            {
+                MostrarResultado(_runner.Executar(cmdExecutar[0], cmdExecutar[1..]), "Cache DNS limpo com sucesso!", "Não foi possível limpar o cache DNS");
             }
-
-            if (!string.IsNullOrEmpty(cmdExecutar))
+            else
             {
-                AnsiConsole.MarkupLine($"\n[yellow]Executando:[/] [white]{cmdExecutar}[/]\n");
-                
-                // Se for Flush DNS no Windows, podemos rodar silencioso ou interativo
-                if (comando == "Limpar Cache DNS (Flush DNS)" && _isWindows)
-                {
-                    ExecutarComandoSimples(cmdExecutar);
-                    AnsiConsole.MarkupLine("[green]Cache DNS limpo com sucesso![/]");
-                }
-                else
-                {
-                    ExecutarComandoInterativo(cmdExecutar);
-                }
+                var resultado = _runner.ExecutarInterativo(cmdExecutar[0], cmdExecutar[1..]);
+                if (!resultado.Sucesso)
+                    AnsiConsole.MarkupLine($"\n[yellow]O comando terminou com problema: {Markup.Escape(resultado.Motivo)}[/]");
             }
 
             AnsiConsole.MarkupLine("\n[grey]Pressione qualquer tecla para voltar ao menu de redes...[/]");
@@ -210,63 +200,72 @@ namespace ToolManutencao.Services
 
         // --- LÓGICA DE EXECUÇÃO ---
 
-        private void ExecutarInstalacaoWinget(string nome, string id)
+        private bool ExecutarInstalacaoWinget(string nome, string id)
         {
-            AnsiConsole.Status().Start($"Instalando [bold blue]{nome}[/]...", ctx =>
+            var resultado = AnsiConsole.Status().Start($"Instalando [bold blue]{nome}[/]...", _ =>
+                _runner.Executar("winget",
+                    ["install", "--id", id, "--exact", "--source", "winget", "--silent", "--disable-interactivity",
+                     "--accept-package-agreements", "--accept-source-agreements"],
+                    TimeSpan.FromMinutes(60), Encoding.UTF8));
+
+            if (resultado.Sucesso)
             {
-                try
-                {
-                    ProcessStartInfo psi = new()
-                    {
-                        FileName = "winget",
-                        Arguments = $"install --id {id} --silent --accept-package-agreements --accept-source-agreements",
-                        RedirectStandardOutput = true,
-                        UseShellExecute = false,
-                        CreateNoWindow = true
-                    };
+                AnsiConsole.MarkupLine($"[[[green]OK[/]]] {nome} instalado.");
+                return true;
+            }
 
-                    using var processo = Process.Start(psi);
-                    processo?.WaitForExit();
+            if (resultado.CodigoSaida is WingetSemAtualizacao or WingetJaInstalado)
+            {
+                AnsiConsole.MarkupLine($"[[[green]OK[/]]] {nome} já estava instalado.");
+                return true;
+            }
 
-                    if (processo?.ExitCode == 0)
-                        AnsiConsole.MarkupLine($"[[[green]OK[/]]] {nome} instalado.");
-                    else
-                        AnsiConsole.MarkupLine($"[[[red]ERRO[/]]] Falha em {nome}. Código: {processo?.ExitCode}");
-                }
-                catch (Exception ex) { AnsiConsole.MarkupLine($"[[[red]FALHA[/]]] {nome}: {ex.Message}"); }
-            });
+            AnsiConsole.MarkupLine($"[[[red]ERRO[/]]] Falha em {nome}: {Markup.Escape(resultado.Motivo)}");
+            return false;
         }
 
         public void LimparArquivosTemporarios()
         {
-            if (_isWindows)
+            if (!_isWindows)
             {
-                var drives = DriveInfo.GetDrives().Where(d => d.IsReady).Select(d => d.Name).ToList();
-                drives.Add("Limpar Todos");
-
-                var escolha = AnsiConsole.Prompt(new SelectionPrompt<string>().Title("[yellow]Disco para limpeza:[/]").AddChoices(drives));
-
-                AnsiConsole.Status().Start("Limpando temporários...", ctx =>
-                {
-                    string[] pastas = { Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Prefetch"), Path.GetTempPath(), @"C:\Windows\Temp" };
-                    foreach (var pasta in pastas)
-                    {
-                        try {
-                            DirectoryInfo di = new(pasta);
-                            foreach (FileInfo file in di.GetFiles()) try { file.Delete(); } catch { }
-                            foreach (DirectoryInfo dir in di.GetDirectories()) try { dir.Delete(true); } catch { }
-                        } catch { }
-                    }
-
-                    if (escolha == "Limpar Todos") ExecutarComandoSimples("cleanmgr /autoclean");
-                    else ExecutarComandoSimples($"cleanmgr /d {escolha.Substring(0, 2)} /sagerun:1");
-                });
+                if (AnsiConsole.Confirm("Limpar o cache de pacotes do APT?", false))
+                    MostrarResultado(_runner.ExecutarInterativo("sudo", "apt-get", "clean"), "Limpeza concluída!", "A limpeza falhou");
+                return;
             }
-            else
+
+            var pastas = LimpezaService.PastasTemporarias();
+            var previa = AnsiConsole.Status().Start("Calculando o que pode ser limpo...", _ =>
+                pastas.Select(p => (Pasta: p, Dados: _limpeza.Calcular(p))).ToList());
+
+            var table = new Table().Border(TableBorder.Rounded).AddColumns("Pasta", "Arquivos", "Tamanho");
+            foreach (var (pasta, dados) in previa)
+                table.AddRow(Markup.Escape(pasta), dados.Arquivos.ToString(), FormatarMb(dados.Bytes));
+            AnsiConsole.Write(table);
+            AnsiConsole.MarkupLine("[grey]Arquivos das últimas 24 horas são preservados.[/]");
+
+            if (previa.Sum(p => p.Dados.Arquivos) == 0)
             {
-                ExecutarComandoSimples("sudo rm -rf /tmp/* && sudo apt-get clean -y");
+                AnsiConsole.MarkupLine("[green]Não há temporários antigos para limpar.[/]");
             }
-            AnsiConsole.MarkupLine("[green]Limpeza concluída![/]");
+            else if (AnsiConsole.Confirm("Apagar esses arquivos?", false))
+            {
+                var resultados = AnsiConsole.Status().Start("Limpando temporários...", _ => pastas.Select(_limpeza.Limpar).ToList());
+                string resumo = $"{resultados.Sum(r => r.Arquivos)} arquivo(s) apagado(s), {FormatarMb(resultados.Sum(r => r.Bytes))} liberados, {resultados.Sum(r => r.Ignorados)} em uso ou sem permissão";
+                _runner.Registrar($"LIMPEZA {string.Join("; ", pastas)}: {resumo}");
+                AnsiConsole.MarkupLine($"[green]Limpeza concluída:[/] {resumo}.");
+            }
+
+            const string naoAbrir = "Não abrir";
+            var discos = DriveInfo.GetDrives().Where(d => d.DriveType == DriveType.Fixed && d.IsReady).Select(d => d.Name);
+            var escolha = AnsiConsole.Prompt(new SelectionPrompt<string>()
+                .Title("\n[yellow]Abrir também a Limpeza de Disco do Windows em qual disco?[/]")
+                .AddChoices(discos.Prepend(naoAbrir)));
+
+            if (escolha != naoAbrir)
+            {
+                AnsiConsole.MarkupLine("[grey]Escolha o que limpar na janela do Windows e feche-a para continuar...[/]");
+                MostrarResultado(_runner.ExecutarInterativo("cleanmgr.exe", "/d", escolha[..2]), "Limpeza de Disco do Windows encerrada.", "Não foi possível executar a Limpeza de Disco");
+            }
         }
 
         public void RepararSistema()
@@ -274,49 +273,81 @@ namespace ToolManutencao.Services
             if (!_isWindows) return;
             AnsiConsole.Clear();
             AnsiConsole.Write(new FigletText("Reparo").Centered().Color(Color.Cyan1));
-            
-            AnsiConsole.Status().Start("Trabalhando na manutenção...", ctx => {
-                ctx.Status("SFC Scannow..."); ExecutarComandoSimples("sfc /scannow");
-                ctx.Status("DISM RestoreHealth..."); ExecutarComandoSimples("dism /online /cleanup-image /restorehealth");
-            });
-            AnsiConsole.MarkupLine("[bold green]Reparo finalizado![/]");
+            AnsiConsole.MarkupLine("[grey]Pode levar mais de 30 minutos. Não feche a janela.[/]\n");
+
+            // O DISM vem primeiro: ele repara a imagem que o SFC usa como fonte
+            var limite = TimeSpan.FromHours(3);
+            var dism = AnsiConsole.Status().Start("DISM RestoreHealth...", _ =>
+                _runner.Executar("dism.exe", ["/online", "/cleanup-image", "/restorehealth"], limite));
+            if (dism.CodigoSaida == ReinicioNecessario)
+                AnsiConsole.MarkupLine("[yellow]DISM concluído. Reinicie o computador para finalizar.[/]");
+            else
+                MostrarResultado(dism, "DISM concluído.", "O DISM falhou");
+
+            // O SFC escreve em UTF-16 quando a saída é redirecionada
+            var sfc = AnsiConsole.Status().Start("SFC Scannow...", _ =>
+                _runner.Executar("sfc.exe", ["/scannow"], limite, Encoding.Unicode));
+            MostrarResultado(sfc, "SFC concluído.", "O SFC encontrou problemas ou não terminou");
+
+            // A última linha do SFC diz se havia arquivos corrompidos e se foram reparados
+            var linhas = sfc.Saida.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+            foreach (var linha in linhas.TakeLast(3)) AnsiConsole.MarkupLine($"[grey]{Markup.Escape(linha)}[/]");
         }
 
         public void AtivarDesempenhoMaximo()
         {
             if (!_isWindows) return;
-            string guid = "e9a42b02-d5df-448d-aa00-03f14749eb61";
-            ExecutarComandoSimples($"powercfg -duplicatescheme {guid}");
-            ExecutarComandoSimples($"powercfg /setactive {guid}");
-            AnsiConsole.MarkupLine("[green]Desempenho Máximo Ativado![/]");
+            const string guidModelo = "e9a42b02-d5df-448d-aa00-03f14749eb61";
+            const string padraoGuid = @"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}";
+
+            // Reaproveita o plano se ele já existir, para não criar uma cópia a cada execução
+            var lista = _runner.Executar("powercfg.exe", ["/list"]);
+            var existente = Regex.Match(lista.Saida, $@"({padraoGuid})\s+\((?:Desempenho M.ximo|Ultimate Performance)\)", RegexOptions.IgnoreCase);
+            string guid = existente.Groups[1].Value;
+
+            if (!existente.Success)
+            {
+                // A cópia recebe um GUID novo, e é ele que precisa ser ativado
+                var copia = _runner.Executar("powercfg.exe", ["-duplicatescheme", guidModelo]);
+                var novo = Regex.Match(copia.Saida, padraoGuid);
+                if (!copia.Sucesso || !novo.Success)
+                {
+                    MostrarFalha("Não foi possível criar o plano Desempenho Máximo", copia);
+                    return;
+                }
+                guid = novo.Value;
+            }
+
+            MostrarResultado(_runner.Executar("powercfg.exe", ["/setactive", guid]), "Desempenho Máximo ativado!", "Não foi possível ativar o plano");
         }
 
-        public void AbrirMassgrave()
+        public void ExibirStatusLicenca()
         {
             if (!_isWindows) return;
-            ProcessStartInfo psi = new() {
-                FileName = "powershell",
-                Arguments = "-Command \"irm https://get.activated.win | iex\"",
-                UseShellExecute = true,
-                Verb = "runas"
-            };
-            Process.Start(psi);
+            string script = Path.Combine(Environment.SystemDirectory, "slmgr.vbs");
+            var resultado = AnsiConsole.Status().Start("Consultando a licença...", _ =>
+                _runner.Executar("cscript.exe", ["//nologo", script, "/xpr"]));
+
+            if (resultado.Sucesso) AnsiConsole.WriteLine(resultado.Saida);
+            else MostrarFalha("Não foi possível consultar a licença", resultado);
         }
 
-        private void ExecutarComandoSimples(string comando)
+        // --- MENSAGENS ---
+
+        private void MostrarResultado(ResultadoProcesso resultado, string sucesso, string falha)
         {
-            string shell = _isWindows ? "cmd.exe" : "/bin/bash";
-            string args = _isWindows ? $"/c {comando}" : $"-c \"{comando}\"";
-            ProcessStartInfo psi = new() { FileName = shell, Arguments = args, CreateNoWindow = true, UseShellExecute = false };
-            try { using var p = Process.Start(psi); p?.WaitForExit(); } catch { }
+            if (resultado.Sucesso) AnsiConsole.MarkupLine($"[green]{Markup.Escape(sucesso)}[/]");
+            else MostrarFalha(falha, resultado);
         }
 
-        private void ExecutarComandoInterativo(string comando)
+        private void MostrarFalha(string mensagem, ResultadoProcesso resultado)
         {
-            string shell = _isWindows ? "cmd.exe" : "/bin/bash";
-            string args = _isWindows ? $"/c {comando}" : $"-c \"{comando}\"";
-            ProcessStartInfo psi = new() { FileName = shell, Arguments = args, UseShellExecute = false, CreateNoWindow = false };
-            Process.Start(psi)?.WaitForExit();
+            AnsiConsole.MarkupLine($"[red]{Markup.Escape(mensagem)}:[/] {Markup.Escape(resultado.Motivo)}");
+            MostrarCaminhoLog();
         }
+
+        private void MostrarCaminhoLog() => AnsiConsole.MarkupLine($"[grey]Detalhes no log: {Markup.Escape(_runner.CaminhoLog)}[/]");
+
+        private static string FormatarMb(long bytes) => $"{bytes / (1024.0 * 1024.0):N1} MB";
     }
 }

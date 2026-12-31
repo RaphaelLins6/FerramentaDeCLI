@@ -2,8 +2,9 @@ using Spectre.Console;
 using ToolManutencao.Services;
 using System.Runtime.InteropServices; // Necessário para detectar o SO
 
-var hardwareService = new HardwareService();
-var automationService = new AutomationService();
+var runner = new ProcessRunner(new LogService());
+var hardwareService = new HardwareService(runner);
+var automationService = new AutomationService(runner);
 bool emExecucao = true;
 
 // Detecta o sistema uma vez para usar no menu

@@ -2,6 +2,8 @@ using System.Management;
 using System.Runtime.Versioning;
 using Spectre.Console;
 using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using Microsoft.Win32;
 
 namespace ToolManutencao.Services
 {
@@ -9,6 +11,10 @@ namespace ToolManutencao.Services
     public class HardwareService
     {
         private readonly bool _isWindows = RuntimeInformation.IsOSPlatform(OSPlatform.Windows);
+        private readonly ProcessRunner _runner;
+
+        public HardwareService(ProcessRunner runner) => _runner = runner;
+
         public Table GetHardwareTable()
         {
             var table = new Table().Border(TableBorder.Rounded);
@@ -73,31 +79,13 @@ namespace ToolManutencao.Services
             table.AddRow("Memória RAM", $"{Math.Ceiling(ramGb)} GB {ddrTipo}");
 
             // 4. Armazenamento (HDD, SSD, NVMe)
-            using var searcherDisk = new ManagementObjectSearcher("Select Model, Size From Win32_DiskDrive");
+            var tipos = LerTiposDeDisco();
+            using var searcherDisk = new ManagementObjectSearcher("Select Index, Model, Size From Win32_DiskDrive");
             foreach (ManagementObject obj in searcherDisk.Get())
             {
-                ulong bytes = (ulong)(obj["Size"] ?? 0);
-                double sizeGb = bytes / (1024.0 * 1024.0 * 1024.0);
                 string modelo = obj["Model"]?.ToString() ?? "Desconhecido";
-
-                // Lógica para detectar o tipo pelo nome do modelo
-                string tipo = "HDD"; // Padrão
-                string modeloUpper = modelo.ToUpper();
-
-                if (modeloUpper.Contains("SSD") || modeloUpper.Contains("NVME") || modeloUpper.Contains("SATA") && sizeGb < 600) 
-                    tipo = "SSD";
-                if (modeloUpper.Contains("NVME")) 
-                    tipo = "NVMe";
-
-                // Sua lógica de tamanho comercial (mantida)
-                string tamanhoComercial;
-                if (sizeGb > 900) tamanhoComercial = "1 TB";
-                else if (sizeGb > 440 && sizeGb < 500) tamanhoComercial = "480 GB";
-                else if (sizeGb > 220 && sizeGb < 250) tamanhoComercial = "240 GB";
-                else tamanhoComercial = $"{Math.Round(sizeGb, 0)} GB";
-
-                // Adiciona na tabela com o tipo entre parênteses
-                table.AddRow("Disco", $"{modelo} ({tipo}) - {tamanhoComercial}");
+                string tipo = tipos.GetValueOrDefault(obj["Index"]?.ToString() ?? "", "tipo não informado");
+                table.AddRow("Disco", Markup.Escape($"{modelo} ({tipo}) - {FormatarTamanhoDisco(Convert.ToUInt64(obj["Size"] ?? 0))}"));
             }
 
             // 5. GPU (Placa de Vídeo)
@@ -106,14 +94,59 @@ namespace ToolManutencao.Services
             {
                 string nomeGpu = obj["Name"]?.ToString() ?? "N/A";
                 
-                // O AdapterRAM pode retornar valores imprecisos em placas modernas, 
-                // mas serve como uma base para memória dedicada.
-                var bytesGpu = obj["AdapterRAM"] != null ? Convert.ToInt64(obj["AdapterRAM"]) : 0;
-                double vramGb = Math.Abs(bytesGpu) / (1024.0 * 1024.0 * 1024.0);
+                // O AdapterRAM tem 32 bits e para em 4 GB; o registro guarda o valor real
+                long bytesGpu = LerVramDoRegistro(nomeGpu) ?? Convert.ToInt64(obj["AdapterRAM"] ?? 0);
+                double vramGb = bytesGpu / (1024.0 * 1024.0 * 1024.0);
 
-                string infoVram = vramGb > 0 ? $" ({Math.Round(vramGb, 0)} GB VRAM)" : "";
-                table.AddRow("GPU", $"{nomeGpu}{infoVram}");
+                string infoVram = vramGb >= 1 ? $" ({Math.Round(vramGb, 0)} GB VRAM)" : "";
+                table.AddRow("GPU", Markup.Escape($"{nomeGpu}{infoVram}"));
             }
+        }
+
+        // Capacidade como vem no rótulo do fabricante (1 GB = 1.000.000.000 bytes)
+        public static string FormatarTamanhoDisco(ulong bytes)
+        {
+            double gb = bytes / 1e9;
+            return gb >= 995 ? $"{Math.Round(gb / 1000, 1)} TB" : $"{Math.Round(gb, 0)} GB";
+        }
+
+        // Número do disco -> tipo informado pelo próprio Windows
+        private static Dictionary<string, string> LerTiposDeDisco()
+        {
+            const int barramentoUsb = 7, barramentoNvme = 17;
+            var tipos = new Dictionary<string, string>();
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(@"root\Microsoft\Windows\Storage", "SELECT DeviceId, MediaType, BusType FROM MSFT_PhysicalDisk");
+                foreach (ManagementObject disco in searcher.Get())
+                {
+                    string? tipo = (Convert.ToInt32(disco["BusType"] ?? 0), Convert.ToInt32(disco["MediaType"] ?? 0)) switch
+                    {
+                        (barramentoNvme, _) => "NVMe",
+                        (_, 3) => "HDD",
+                        (_, 4) => "SSD",
+                        (barramentoUsb, _) => "USB",
+                        _ => null
+                    };
+                    if (tipo != null) tipos[disco["DeviceId"]?.ToString() ?? ""] = tipo;
+                }
+            }
+            catch (ManagementException) { /* Sem essa consulta, o tipo aparece como não informado */ }
+            return tipos;
+        }
+
+        private static long? LerVramDoRegistro(string nomeGpu)
+        {
+            using var classe = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}");
+            if (classe == null) return null;
+
+            foreach (var nome in classe.GetSubKeyNames().Where(n => n.Length == 4 && n.All(char.IsDigit)))
+            {
+                using var placa = classe.OpenSubKey(nome);
+                if (placa?.GetValue("DriverDesc") as string == nomeGpu && placa.GetValue("HardwareInformation.qwMemorySize") is long bytes)
+                    return bytes;
+            }
+            return null;
         }
 
         private void ObterDadosLinux(Table table)
@@ -272,7 +305,7 @@ namespace ToolManutencao.Services
             try
             {
                 // 1. Consulta básica de discos
-                using var searcher = new ManagementObjectSearcher("SELECT Model, Status, Size, DeviceID FROM Win32_DiskDrive");
+                using var searcher = new ManagementObjectSearcher("SELECT Model, Status, Size, PNPDeviceID FROM Win32_DiskDrive");
                 var discos = searcher.Get();
 
                 if (discos.Count == 0)
@@ -287,52 +320,35 @@ namespace ToolManutencao.Services
                 table.AddColumn(new TableColumn("[bold]Bad Blocks (Realocados)[/]").Centered());
                 table.AddColumn(new TableColumn("[bold]Tamanho[/]").Centered());
 
+                var setoresPorDisco = LerSetoresRealocados();
+
                 foreach (ManagementObject drive in discos)
                 {
                     string modelo = drive["Model"]?.ToString() ?? "Desconhecido";
                     string statusRaw = drive["Status"]?.ToString() ?? "N/A";
-                    string deviceId = drive["DeviceID"]?.ToString() ?? "";
+                    string pnpId = drive["PNPDeviceID"]?.ToString() ?? "";
 
                     // Lógica de Status Geral
                     string statusFormatado = statusRaw.ToUpper() switch
                     {
                         "OK" => "[green]Saudável[/]",
                         "PRED FAIL" => "[red]FALHA IMINENTE[/]",
-                        _ => $"[yellow]{statusRaw}[/]"
+                        _ => $"[yellow]{Markup.Escape(statusRaw)}[/]"
                     };
 
-                    // 2. Busca de Bad Blocks (Setores Realocados) via Root\WMI
-                    int badBlocksEncontrados = 0;
-                    try
-                    {
-                        using var searcherAtributos = new ManagementObjectSearcher(@"Root\WMI", "SELECT VendorSpecific FROM MSStorageDriver_FailurePredictData");
-                        foreach (ManagementObject data in searcherAtributos.Get())
-                        {
-                            byte[] vendorSpecific = (byte[])data["VendorSpecific"];
-                            // Atributo 05 é o padrão para Reallocated Sectors Count
-                            for (int i = 0; i < vendorSpecific.Length; i += 12)
-                            {
-                                if (vendorSpecific[i] == 0x05) 
-                                {
-                                    badBlocksEncontrados = vendorSpecific[i + 5]; 
-                                }
-                            }
-                        }
-                    }
-                    catch { /* Alguns drives/pendrives não suportam leitura bruta de atributos */ }
+                    // 2. Bad Blocks: ausência de leitura não é o mesmo que zero
+                    string badBlockDisplay = setoresPorDisco.TryGetValue(pnpId, out uint setores)
+                        ? (setores > 0 ? $"[red]{setores}[/]" : "[green]0[/]")
+                        : "[yellow]Não disponível[/]";
+                    if (setores > 0 && statusRaw.ToUpper() == "OK") statusFormatado = "[yellow]Atenção[/]";
 
-                    ulong bytes = (ulong)(drive["Size"] ?? 0);
-                    double sizeGb = bytes / (1024.0 * 1024.0 * 1024.0);
-
-                    string badBlockDisplay = badBlocksEncontrados > 0 
-                        ? $"[red]{badBlocksEncontrados}[/]" 
-                        : "[green]0[/]";
-
-                    table.AddRow(modelo, statusFormatado, badBlockDisplay, $"{Math.Round(sizeGb, 0)} GB");
+                    table.AddRow(Markup.Escape(modelo), statusFormatado, badBlockDisplay, FormatarTamanhoDisco(Convert.ToUInt64(drive["Size"] ?? 0)));
                 }
 
                 AnsiConsole.Write(table);
-                
+                if (setoresPorDisco.Count < discos.Count)
+                    AnsiConsole.MarkupLine("[grey]\"Não disponível\": o disco não informa esse contador ao Windows (comum em NVMe e USB) ou falta permissão de administrador.[/]");
+
                 var desejaExplicacao = AnsiConsole.Prompt(
                     new SelectionPrompt<string>()
                         .Title("\n[cyan]Deseja ver uma explicação sobre Bad Blocks?[/]")
@@ -346,8 +362,30 @@ namespace ToolManutencao.Services
             }
             catch (Exception ex)
             {
-                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados de disco:[/] {ex.Message}");
+                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados de disco:[/] {Markup.Escape(ex.Message)}");
             }
+        }
+
+        // PNPDeviceID -> setores realocados, só para os discos que informam o contador
+        private Dictionary<string, uint> LerSetoresRealocados()
+        {
+            var setores = new Dictionary<string, uint>(StringComparer.OrdinalIgnoreCase);
+            try
+            {
+                using var searcher = new ManagementObjectSearcher(@"root\WMI", "SELECT InstanceName, VendorSpecific FROM MSStorageDriver_FailurePredictData");
+                foreach (ManagementObject data in searcher.Get())
+                {
+                    if (data["VendorSpecific"] is not byte[] bruto) continue;
+                    // O InstanceName é o PNPDeviceID seguido de "_0"
+                    string pnpId = Regex.Replace(data["InstanceName"]?.ToString() ?? "", @"_\d+$", "");
+                    if (SmartParser.LerValorBruto(bruto, SmartParser.SetoresRealocados) is uint valor) setores[pnpId] = valor;
+                }
+            }
+            catch (Exception ex) when (ex is ManagementException or UnauthorizedAccessException or System.Runtime.InteropServices.COMException)
+            {
+                _runner.Registrar($"FALHA   Leitura S.M.A.R.T.: {ex.Message}");
+            }
+            return setores;
         }
 
         public void VerificarSaudeRAM()
@@ -378,34 +416,51 @@ namespace ToolManutencao.Services
                 foreach (ManagementObject ram in pentes)
                 {
                     string banco = ram["BankLabel"]?.ToString() ?? "N/A";
-                    ulong bytes = (ulong)(ram["Capacity"] ?? 0);
+                    ulong bytes = Convert.ToUInt64(ram["Capacity"] ?? 0);
                     string velocidade = ram["Speed"]?.ToString() ?? "--";
 
-                    // No Windows, se o pente aparece aqui, ele passou no teste elétrico inicial
-                    string statusFormatado = "[green]Saudavel (Ativo)[/]";
+                    // Aparecer aqui só prova que o pente foi reconhecido, não que está sem defeito
+                    string statusFormatado = "[blue]Detectada[/]";
 
-                    table.AddRow(banco, $"{bytes / (1024 * 1024 * 1024)} GB", $"{velocidade} MHz", statusFormatado);
+                    table.AddRow(Markup.Escape(banco), $"{bytes / (1024 * 1024 * 1024)} GB", $"{velocidade} MHz", statusFormatado);
                 }
 
                 AnsiConsole.Write(table);
 
-                // Explicação opcional em Português
-                var desejaExplicacao = AnsiConsole.Prompt(
-                    new SelectionPrompt<string>()
-                        .Title("\n[cyan]Deseja entender como a saude da RAM e testada?[/]")
-                        .AddChoices("Sim", "Não")) == "Sim";
+                ExibirErrosWhea();
+                AnsiConsole.MarkupLine("\n[grey]INFO:[/] [blue]Detectada[/] significa apenas que a placa-mãe reconheceu o pente. Só um teste de memória confirma se há defeito.");
 
-                if (desejaExplicacao)
+                if (AnsiConsole.Confirm("Abrir o Diagnóstico de Memória do Windows? (exige reiniciar o computador)", false))
                 {
-                    AnsiConsole.MarkupLine("\n[grey]INFO:[/] Diferente dos discos, a RAM não possui contadores de erro preventivos (S.M.A.R.T).");
-                    AnsiConsole.MarkupLine("[grey]STATUS:[/] [green]Saudavel (Ativo)[/] significa que o pente foi reconhecido e passou no autoteste (POST) da placa-mãe.");
-                    AnsiConsole.MarkupLine("[grey]DICA:[/] Se o PC apresenta [blue]Telas Azuis[/] constantes, use o comando [yellow]mdsched.exe[/] para um teste de estresse profundo.");
+                    AnsiConsole.MarkupLine("[grey]Salve seus trabalhos: a janela do Windows pergunta se deseja reiniciar agora ou depois.[/]");
+                    var resultado = _runner.ExecutarInterativo("mdsched.exe");
+                    if (!resultado.Sucesso)
+                        AnsiConsole.MarkupLine($"[yellow]O diagnóstico não foi concluído: {Markup.Escape(resultado.Motivo)}[/]");
                 }
             }
             catch (Exception ex)
             {
-                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados da RAM:[/] {ex.Message}");
+                AnsiConsole.MarkupLine($"[red]Erro ao acessar dados da RAM:[/] {Markup.Escape(ex.Message)}");
             }
+        }
+
+        // Erros que o próprio hardware reportou ao Windows nos últimos 30 dias
+        private void ExibirErrosWhea()
+        {
+            const int maximo = 100;
+            const string consulta = "*[System[Provider[@Name='Microsoft-Windows-WHEA-Logger'] and (Level=1 or Level=2 or Level=3) and TimeCreated[timediff(@SystemTime) <= 2592000000]]]";
+            var resultado = _runner.Executar("wevtutil.exe", ["qe", "System", $"/q:{consulta}", "/f:xml", $"/c:{maximo}"]);
+
+            if (!resultado.Sucesso)
+            {
+                AnsiConsole.MarkupLine($"[yellow]Não foi possível ler os erros de hardware: {Markup.Escape(resultado.Motivo)}[/]");
+                return;
+            }
+
+            int total = Regex.Matches(resultado.Saida, "<Event ").Count;
+            AnsiConsole.MarkupLine(total == 0
+                ? "[green]Nenhum erro de hardware (WHEA) registrado nos últimos 30 dias.[/]"
+                : $"[red]{total}{(total == maximo ? " ou mais" : "")} erro(s) de hardware (WHEA) nos últimos 30 dias.[/] [grey]Podem vir da RAM, da CPU ou de placas PCIe.[/]");
         }
     }
 }
