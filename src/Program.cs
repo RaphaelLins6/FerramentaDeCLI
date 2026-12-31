@@ -1,10 +1,13 @@
 using Spectre.Console;
+using ToolManutencao.Commands;
 using ToolManutencao.Services;
 using System.Runtime.InteropServices; // Necessário para detectar o SO
 
 var runner = new ProcessRunner(new LogService());
-var hardwareService = new HardwareService(runner);
+var eventos = new EventosService(runner);
+var hardwareService = new HardwareService(runner, eventos);
 var automationService = new AutomationService(runner);
+var diagnosticoCommand = new DiagnosticoCommand(new DiagnosticoService(hardwareService, eventos, runner), new RelatorioHtmlService(), runner);
 bool emExecucao = true;
 
 // Detecta o sistema uma vez para usar no menu
@@ -24,6 +27,8 @@ while (emExecucao)
             .Title("[yellow]O que deseja fazer hoje?[/]")
             .PageSize(10);
 
+    if (isWindows) menuPrincipal.AddChoices("Diagnóstico Completo");
+
     // Adiciona opções básicas
     menuPrincipal.AddChoices("Ver Informações do Hardware", "Ferramentas de Rede");
 
@@ -41,6 +46,12 @@ while (emExecucao)
 
     switch (opcao)
     {
+        case "Diagnóstico Completo":
+            diagnosticoCommand.Executar();
+            AnsiConsole.MarkupLine("\n[grey]Pressione qualquer tecla para voltar...[/]");
+            Console.ReadKey();
+            break;
+
         case "Ver Informações do Hardware":
             AnsiConsole.Status().Start("Lendo hardware...", ctx => {
                 var table = hardwareService.GetHardwareTable();

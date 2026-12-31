@@ -2,6 +2,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.RegularExpressions;
 using Spectre.Console;
+using ToolManutencao.Commands;
 
 namespace ToolManutencao.Services
 {
@@ -228,7 +229,7 @@ namespace ToolManutencao.Services
         {
             if (!_isWindows)
             {
-                if (AnsiConsole.Confirm("Limpar o cache de pacotes do APT?", false))
+                if (Tela.Confirmar("Limpar o cache de pacotes do APT?", false))
                     MostrarResultado(_runner.ExecutarInterativo("sudo", "apt-get", "clean"), "Limpeza concluída!", "A limpeza falhou");
                 return;
             }
@@ -247,7 +248,7 @@ namespace ToolManutencao.Services
             {
                 AnsiConsole.MarkupLine("[green]Não há temporários antigos para limpar.[/]");
             }
-            else if (AnsiConsole.Confirm("Apagar esses arquivos?", false))
+            else if (Tela.Confirmar("Apagar esses arquivos?", false))
             {
                 var resultados = AnsiConsole.Status().Start("Limpando temporários...", _ => pastas.Select(_limpeza.Limpar).ToList());
                 string resumo = $"{resultados.Sum(r => r.Arquivos)} arquivo(s) apagado(s), {FormatarMb(resultados.Sum(r => r.Bytes))} liberados, {resultados.Sum(r => r.Ignorados)} em uso ou sem permissão";

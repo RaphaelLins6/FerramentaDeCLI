@@ -10,7 +10,8 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação d
 ## ✨ Funcionalidades Principais
 * **Verificação de Hardware:** Monitoramento de SO, CPU, RAM e Disco.
 * **Instalação Automatizada:** Menu de seleção múltipla para instalação silenciosa de navegadores, runtimes, compressores e ferramentas de acesso remoto.
-* **Diagnóstico de Saúde:** Relatório rápido sobre a integridade do sistema.
+* **Diagnóstico Completo:** Verifica discos, memória, estabilidade, segurança, sistema, rede e bateria em um clique, sem alterar nada.
+* **Relatório em HTML:** Resumo com cliente, técnico, problemas encontrados e recomendações, salvo em `Documentos\Relatorios de TI` e pronto para imprimir.
 * **Ferramentas de Rede:** Comandos para identificar problemas na rede.
 * **Otimizações de Sistema:** Automação de comandos de CMD.
 * **Registro em Log:** Cada comando executado fica em `C:\ProgramData\FerramentaDeManutencao\Logs`, com resultado e código de saída.
