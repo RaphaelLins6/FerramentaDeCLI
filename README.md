@@ -1,9 +1,16 @@
 # <img src="src/infraestrutura-de-ti.ico" width="40" height="40" /> FERRAMENTA DE MANUTENÇÃO DE TI
 
 ## 📝 Descrição
-Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para automação de diagnósticos de hardware e instalação de softwares essenciais (setup) em novas máquinas.
+Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para suporte técnico em Windows: diagnóstico com relatório, instalação de programas, rede, manutenção, impressoras e backup.
 
 ![Screenshot do Menu Principal](Assets/TelaDaFerramenta.png)
+
+*Imagem de uma versão anterior; o menu atual tem mais opções.*
+
+## 📚 Documentação
+* [Arquitetura](docs/ARQUITETURA.md): como roda, o que cada serviço faz e por quê.
+* [Situação do projeto](docs/SITUACAO.md): o que está pronto e o que falta.
+* [Testes pendentes](Testes-Pendentes.pdf): roteiro dos testes manuais.
 
 ---
 
@@ -34,6 +41,7 @@ Sem argumentos, a ferramenta abre o menu. Com argumentos, executa e sai, o que s
 | `limpar --simular` | Mostra o que seria apagado; sem `--simular`, apaga sem perguntar |
 | `ponto-restauracao` | Cria um ponto de restauração |
 | `backup-drivers E:\Backup` | Exporta os drivers instalados |
+| `--help` ou `--version` | Mostra a ajuda ou a versão; `<comando> --help` mostra as opções do comando |
 
 Códigos de saída: `0` sucesso, `1` falha, `2` diagnóstico com problema crítico.
 
@@ -57,6 +65,7 @@ Edite o `perfis.json` que fica ao lado do executável para mudar os programas e 
 ```
 FerramentaDeCLI/
 ├── .github/workflows/release.yml   # Publica o executável no GitHub Releases
+├── docs/                           # Arquitetura e situação do projeto
 ├── src/
 │   ├── Commands/                   # Menus e telas
 │   │   └── Cli/                    # Modo por comando
