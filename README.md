@@ -9,7 +9,6 @@ Ferramenta de linha de comando (CLI) desenvolvida em **.NET** para suporte técn
 
 ## 📚 Documentação
 * [Arquitetura](docs/ARQUITETURA.md): como roda, o que cada serviço faz e por quê.
-* [Situação do projeto](docs/SITUACAO.md): o que está pronto e o que falta.
 * [Testes pendentes](Testes-Pendentes.pdf): roteiro dos testes manuais.
 
 ---

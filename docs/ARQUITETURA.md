@@ -1,6 +1,6 @@
 # Arquitetura
 
-Como a ferramenta é organizada, o que cada serviço faz e por que foi feita assim. Para instalar e usar, veja o [README](../README.md). Para o que está pronto e o que falta, veja a [situação do projeto](SITUACAO.md).
+Como a ferramenta é organizada, o que cada serviço faz e por que foi feita assim. Para instalar e usar, veja o [README](../README.md). Para a situação atual do projeto, veja o histórico de commits e os PRs.
 
 - [Visão geral](#visão-geral)
 - [Como roda](#como-roda)
@@ -221,4 +221,4 @@ O número da tag vira a versão do executável. O `perfis.json` sai fora do exec
 3. Crie o método na tela correspondente em `src/Commands` e inclua a opção no `Tela.Menu`.
 4. Se fizer sentido em scripts, crie a classe em `Cli/Comandos.cs` e registre-a em `Cli/Aplicativo.cs`.
 5. Se a ação alterar o sistema, peça confirmação e, quando couber, ofereça o ponto de restauração.
-6. Atualize o README, este documento e a [situação do projeto](SITUACAO.md).
+6. Atualize o README e este documento.

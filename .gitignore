@@ -480,3 +480,6 @@ $RECYCLE.BIN/
 
 # Vim temporary swap files
 *.swp
+
+# Situação do projeto: fica só na máquina de trabalho
+docs/SITUACAO.md
