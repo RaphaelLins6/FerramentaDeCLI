@@ -55,6 +55,15 @@ namespace ToolManutencao.Commands.Cli
         }
     }
 
+    public class CacheDnsCli(Servicos servicos) : Command
+    {
+        public override int Execute(CommandContext context)
+        {
+            new RedeCommand(servicos).MostrarCacheDns();
+            return 0;
+        }
+    }
+
     public class PerfisCli(Servicos servicos) : Command
     {
         public override int Execute(CommandContext context)

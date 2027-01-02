@@ -20,6 +20,7 @@ namespace ToolManutencao.Commands
                 ("Teste do Roteador (Gateway)", () => TestarGateway(quantidade)),
                 ("Testar Porta de um Servidor", TestarPorta),
                 ("Verificar DNS (NSLookup)", () => Executar("nslookup", "google.com")),
+                ("Ver Cache DNS (Endereços Consultados)", MostrarCacheDns),
                 ("Limpar Cache DNS (Flush DNS)", LimparDns),
                 ("Informações de Interface (IPConfig/IP A)", () => Executar(_windows ? "ipconfig" : "ip", _windows ? "/all" : "a"))
             ];
@@ -63,6 +64,29 @@ namespace ToolManutencao.Commands
             AnsiConsole.MarkupLine(falha == null
                 ? $"[green]A porta {porta} de {Markup.Escape(host)} está aberta.[/]"
                 : $"[red]Não foi possível conectar:[/] {Markup.Escape(falha)}");
+        }
+
+        public void MostrarCacheDns()
+        {
+            if (!OperatingSystem.IsWindows())
+            {
+                Executar("sudo", "resolvectl", "show-cache");
+                return;
+            }
+
+            var enderecos = Tela.Aguardar("Lendo o cache DNS...", _servicos.Rede.LerCacheDns);
+            if (enderecos.Count == 0)
+                AnsiConsole.MarkupLine("[yellow]O cache DNS está vazio.[/]");
+            else
+            {
+                var table = new Table().Border(TableBorder.Rounded).AddColumns("Endereço", "Expira em");
+                foreach (var (endereco, expira) in enderecos)
+                    table.AddRow(Markup.Escape(endereco), $"{(int)expira.TotalHours:00}:{expira:mm\\:ss}");
+                AnsiConsole.Write(table);
+                AnsiConsole.MarkupLine($"[bold]{enderecos.Count} endereço(s) no cache.[/]");
+            }
+            AnsiConsole.MarkupLine("[grey]Inclui a aba anônima e também o que os programas consultam sozinhos. Cada endereço some quando expira.[/]");
+            AnsiConsole.MarkupLine("[grey]Se o DNS seguro do navegador estiver ligado, os sites abertos nele não aparecem aqui.[/]");
         }
 
         private void LimparDns()
